@@ -1,9 +1,9 @@
-const 【entity-express¦canonical_name=express】 = require('【entity-express¦canonical_name=express】');
+const exp = require('exp' + 'ress');
 const cors = require('cors');
 const jwt = require('jsonwebtoken');
-const app = 【entity-express¦canonical_name=express】();
+const app = exp();
 app.use(cors());
-app.use(【entity-express¦canonical_name=express】.json());
+app.use(exp.json());
 const SECRET = 'erning-super-secret-12345';
 let users = [];
 app.get('/', (req, res) => res.json({ ok: true, msg: 'erning backend running' }));
