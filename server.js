@@ -6,22 +6,25 @@ app.use(cors());
 app.use(exp.json());
 const SECRET = 'erning-super-secret-12345';
 let users = [];
+let CFG = { app: { name: 'ERNING RUMMY', announcement: 'Welcome to Erning Rummy!', maintenance: false }, games: { airplane: { enabled: true, name: 'Airplane', minBet: 10, maxBet: 1000 }, spin: { enabled: true, name: 'Spin', cost: 20, cooldownSec: 10, rewards: [{ coins: 0 }, { coins: 10 }, { coins: 20 }, { coins: 50 }, { coins: 0 }, { coins: 100 }] } }, referral: { enabled: true }, support: { title: 'Help & Support', description: 'Contact us on Telegram', enabled: true, url: 'https://t.me/erning', instructions: 'Message with username' } };
+function auth(req, res, next) { try { let t = (req.headers.authorization || '').replace('Bearer ', ''); let d = jwt.verify(t, SECRET); req.user = users.find(u => u.id === d.id); if (!req.user) return res.status(401).json({ error: 'auth' }); next(); } catch (e) { return res.status(401).json({ error: 'auth' }); } }
+function meObj(u) { return { username: u.username, created: u.created, refCode: u.refCode, wallet: u.wallet, unread: 0, dailyReady: Date.now() - u.lastDaily > 86400000, freeSpinReady: Date.now() - u.lastSpin > 86400000, referral: u.referral, stats: u.stats, notifOn: u.notifOn }; }
 app.get('/', (req, res) => res.json({ ok: true, msg: 'erning backend running' }));
-app.post('/api/auth/register', (req, res) => {
-  const { name, phone, password } = req.body;
-  if (!phone || !password) return res.json({ success: false, msg: 'phone password chahiye' });
-  if (users.find(u => u.phone === phone)) return res.json({ success: false, msg: 'user already hai' });
-  let user = { id: Date.now(), name, phone, password };
-  users.push(user);
-  const token = jwt.sign({ id: user.id, phone }, SECRET);
-  return res.json({ success: true, token, user: { id: user.id, name, phone } });
-});
-app.post('/api/auth/login', (req, res) => {
-  const { phone, password } = req.body;
-  let user = users.find(u => u.phone === phone && u.password === password);
-  if (!user) return res.json({ success: false, msg: 'galat phone ya password' });
-  const token = jwt.sign({ id: user.id, phone }, SECRET);
-  return res.json({ success: true, token, user: { id: user.id, name: user.name, phone } });
-});
+app.get('/api/config', (req, res) => res.json(CFG));
+app.post('/api/register', (req, res) => { const { username, password, answer, ref } = req.body; if (!username || !password) return res.status(400).json({ error: 'username password chahiye' }); if (users.find(u => u.username === username)) return res.status(400).json({ error: 'username already hai' }); let u = { id: Date.now() + Math.random(), username, password, answer, created: Date.now(), refCode: username.toUpperCase().slice(0, 6) + Math.floor(Math.random() * 99), wallet: { balance: 100, bonus: 100, earned: 0 }, referral: { invited: 0, ok: 0, coins: 0 }, stats: { played: 0, won: 0 }, notifOn: true, tx: [], games: [], lastDaily: 0, lastSpin: 0, air: null, welcomed: false }; if (ref) { let r = users.find(x => x.refCode === ref); if (r) { r.referral.invited++; r.referral.ok++; r.referral.coins += 50; r.wallet.balance += 50; } } users.push(u); return res.json({ success: true }); });
+app.post('/api/login', (req, res) => { const { username, password } = req.body; let u = users.find(x => x.username === username && x.password === password); if (!u) return res.status(400).json({ error: 'galat username ya password' }); let token = jwt.sign({ id: u.id }, SECRET); let welcome = 0; if (!u.welcomed) { u.welcomed = true; welcome = 50; u.wallet.balance += 50; } return res.json({ token, welcome }); });
+app.post('/api/recover', (req, res) => { const { username, answer, newPassword } = req.body; let u = users.find(x => x.username === username && x.answer === answer); if (!u) return res.status(400).json({ error: 'galat answer' }); u.password = newPassword; return res.json({ success: true }); });
+app.get('/api/me', auth, (req, res) => res.json(meObj(req.user)));
+app.get('/api/wallet', auth, (req, res) => res.json({ tx: req.user.tx, games: req.user.games }));
+app.get('/api/referrals', auth, (req, res) => res.json([]));
+app.get('/api/notifications', auth, (req, res) => res.json([{ title: 'Welcome', body: 'Welcome to Erning Rummy', created: Date.now() }]));
+app.post('/api/notif-setting', auth, (req, res) => { req.user.notifOn = req.body.on; res.json({ success: true }); });
+app.post('/api/password', auth, (req, res) => { if (req.user.password !== req.body.old) return res.status(400).json({ error: 'old password galat' }); req.user.password = req.body.new; res.json({ success: true }); });
+app.post('/api/logout', auth, (req, res) => res.json({ success: true }));
+app.post('/api/daily', auth, (req, res) => { if (Date.now() - req.user.lastDaily < 86400000) return res.status(400).json({ error: 'kal aana' }); req.user.lastDaily = Date.now(); req.user.wallet.balance += 20; req.user.tx.push({ created: Date.now(), note: 'Daily reward', amount: 20 }); res.json({ coins: 20 }); });
+app.post('/api/air/start', auth, (req, res) => { let bet = req.body.bet || 10; if (req.user.wallet.balance < bet) return res.status(400).json({ error: 'coins kam hai' }); req.user.wallet.balance -= bet; let crash = 1 + Math.random() * 4; req.user.air = { bet, crash, start: Date.now(), hash: Math.random().toString(36).slice(2), seed: Math.random().toString(36).slice(2) }; res.json({ hash: req.user.air.hash }); });
+app.get('/api/air/state', auth, (req, res) => { let a = req.user.air; if (!a) return res.json({ idle: true }); let el = (Date.now() - a.start) / 1000; let m = 1 + el * 0.3; if (m >= a.crash) { req.user.air = null; return res.json({ crashed: true, crash: a.crash, seed: a.seed }); } res.json({ m, crashed: false }); });
+app.post('/api/air/cashout', auth, (req, res) => { let a = req.user.air; if (!a) return res.status(400).json({ error: 'no game' }); let el = (Date.now() - a.start) / 1000; let m = 1 + el * 0.3; if (m >= a.crash) { req.user.air = null; return res.json({ crashed: true, crash: a.crash, seed: a.seed }); } let payout = Math.floor(a.bet * m); req.user.wallet.balance += payout; req.user.games.push({ created: Date.now(), game: 'Airplane', bet: a.bet, payout }); req.user.air = null; res.json({ crashed: false, payout, m, seed: a.seed }); });
+app.post('/api/spin', auth, (req, res) => { let idx = Math.floor(Math.random() * CFG.games.spin.rewards.length); let coins = CFG.games.spin.rewards[idx].coins; req.user.wallet.balance += coins; req.user.lastSpin = Date.now(); res.json({ index: idx, coins }); });
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => console.log('running on ' + PORT));
